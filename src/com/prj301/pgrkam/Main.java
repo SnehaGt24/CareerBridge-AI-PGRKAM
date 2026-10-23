@@ -3,6 +3,13 @@ package com.prj301.pgrkam;
 import com.sun.net.httpserver.*;
 import java.io.*;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -39,8 +46,9 @@ public class Main {
         server.createContext("/api/interview",Main::handleInterview);
         server.createContext("/api/application",Main::handleApplication);
         server.createContext("/api/hr-directory",Main::handleHrDirectory);
+        server.createContext("/api/public-contact",Main::handlePublicContact);
         server.createContext("/",Main::serveStatic);
-        server.setExecutor(Executors.newFixedThreadPool(Math.max(4,Runtime.getRuntime().availableProcessors())));
+        server.setExecutor(Executors.newCachedThreadPool());
         server.start();
         System.out.println("CareerBridge AI — PGRKAM Career Copilot is running.");
         System.out.println("Open: http://localhost:"+PORT);
@@ -69,8 +77,16 @@ public class Main {
         String b=readBody(ex);
         String resume=JsonUtil.extractString(b,"resumeText");
         if(resume.isBlank()){sendJson(ex,400,"{\"error\":\"Upload or paste a résumé before matching.\"}");return;}
-        var result=RESUME_MATCH.analyze(resume,JsonUtil.extractString(b,"preferredLocation"),JsonUtil.extractString(b,"workMode"),JOBS);
-        sendJson(ex,200,JsonUtil.resumeMatch(result));
+        try {
+            var result=RESUME_MATCH.analyze(resume,JsonUtil.extractString(b,"preferredLocation"),JsonUtil.extractString(b,"workMode"),JOBS);
+            sendJson(ex,200,JsonUtil.resumeMatch(result));
+        } catch (IllegalArgumentException invalidResume) {
+            sendJson(ex,422,"{\"error\":\""+invalidResume.getMessage().replace("\\","\\\\").replace("\"","\\\"")+"\"}");
+        } catch (RuntimeException analysisFailure) {
+            System.err.println("[resume-match] Analysis failed: " + analysisFailure);
+            analysisFailure.printStackTrace(System.err);
+            sendJson(ex,500,"{\"error\":\"Résumé analysis failed. Please retry with a text-based PDF, DOCX, TXT or pasted résumé.\"}");
+        }
     }
     private static void handleHrContact(HttpExchange ex)throws IOException{
         if(!requireAuth(ex))return;
@@ -94,6 +110,35 @@ public class Main {
         if(!"GET".equals(ex.getRequestMethod())){sendJson(ex,405,"{\"error\":\"Use GET\"}");return;}
         sendJson(ex,200,JsonUtil.employerContacts(EMPLOYERS.contacts()));
     }
+    private static void handlePublicContact(HttpExchange ex)throws IOException{
+        if(!requireAuth(ex))return;
+        if(!"POST".equals(ex.getRequestMethod())){sendJson(ex,405,"{\"error\":\"Use POST\"}");return;}
+        String domain=JsonUtil.extractString(readBody(ex),"domain").trim().toLowerCase(Locale.ROOT).replaceFirst("^https?://","").replaceFirst("^www\\.","").split("/",2)[0];
+        if(!domain.matches("(?=.{4,253}$)[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+")){
+            sendJson(ex,400,"{\"error\":\"Enter a valid company domain, such as example.com.\"}");return;
+        }
+        String apiKey=System.getenv("HUNTER_API_KEY");
+        if(apiKey==null||apiKey.isBlank()){
+            sendJson(ex,503,"{\"contacts\":[],\"message\":\"Public email lookup is not configured yet. Set HUNTER_API_KEY on the server to enable it.\"}");return;
+        }
+        try{
+            String encodedDomain=java.net.URLEncoder.encode(domain,StandardCharsets.UTF_8);
+            URI uri=URI.create("https://api.hunter.io/v2/domain-search?domain="+encodedDomain+"&api_key="+java.net.URLEncoder.encode(apiKey,StandardCharsets.UTF_8)+"&limit=10");
+            HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8)).build();
+            HttpRequest req=HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(15)).GET().build();
+            HttpResponse<String> response=client.send(req,HttpResponse.BodyHandlers.ofString());
+            if(response.statusCode()<200||response.statusCode()>=300){sendJson(ex,502,"{\"contacts\":[],\"message\":\"The public contact provider could not complete the lookup. Check the API key, quota and domain.\"}");return;}
+            String body=response.body();
+            Matcher matcher=Pattern.compile("\"value\"\\s*:\\s*\"([^\"]+@[^\"]+)\"").matcher(body);
+            StringBuilder out=new StringBuilder("{\"contacts\":[");int count=0;
+            while(matcher.find()&&count<10){String email=matcher.group(1);if(count++>0)out.append(',');out.append("{\"email\":\"").append(jsonEscape(email)).append("\",\"name\":\"\",\"position\":\"\"}");}
+            out.append("],\"source\":\"https://hunter.io/search/").append(jsonEscape(domain)).append("\"}");
+            sendJson(ex,200,out.toString());
+        }catch(InterruptedException e){Thread.currentThread().interrupt();sendJson(ex,502,"{\"error\":\"Contact lookup was interrupted.\"}");}
+        catch(Exception e){sendJson(ex,502,"{\"error\":\"Could not query the public contact provider. Please try again.\"}");}
+    }
+    private static String jsonField(String json,String key){Matcher m=Pattern.compile("\\\""+Pattern.quote(key)+"\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").matcher(json);return m.find()?m.group(1).replace("\\\\\\\"","\\\"").replace("\\\\n"," "):"";}
+    private static String jsonEscape(String v){return v==null?"":v.replace("\\\\","\\\\\\\\").replace("\"","\\\\\"").replace("\r"," ").replace("\n"," ");}
     private static void handleStudyAbroad(HttpExchange ex)throws IOException{
         if(!requireAuth(ex))return;
         if(!"POST".equals(ex.getRequestMethod())){sendJson(ex,405,"{\"error\":\"Use POST\"}");return;}

@@ -6,9 +6,35 @@ public final class JsonUtil {
     private JsonUtil() {}
     public static String extractMessage(String json){return extractString(json,"message");}
     public static String extractString(String json,String key){
-        if(json==null)return "";
-        Matcher m=Pattern.compile("\\\""+Pattern.quote(key)+"\\\"\\s*:\\s*\\\"((?:\\\\.|[^\\\"])*)\\\"").matcher(json);
-        return m.find()?unescape(m.group(1)):"";
+        if(json==null || key==null)return "";
+        // Scan the JSON string in linear time. A regex over a large résumé field can
+        // backtrack badly on escaped quotes/backslashes and leave the request pending.
+        String needle="\""+key+"\"";
+        int from=0;
+        while((from=json.indexOf(needle,from))>=0){
+            int i=from+needle.length();
+            while(i<json.length() && Character.isWhitespace(json.charAt(i)))i++;
+            if(i>=json.length() || json.charAt(i++)!=':'){from+=needle.length();continue;}
+            while(i<json.length() && Character.isWhitespace(json.charAt(i)))i++;
+            if(i>=json.length() || json.charAt(i++)!='\"'){from+=needle.length();continue;}
+            StringBuilder value=new StringBuilder(); boolean escaped=false;
+            for(;i<json.length();i++){
+                char c=json.charAt(i);
+                if(escaped){
+                    switch(c){case 'n'->value.append('\n');case 'r'->value.append('\r');case 't'->value.append('\t');case 'b'->value.append('\b');case 'f'->value.append('\f');case '\"'->value.append('\"');case '\\'->value.append('\\');case '/'->value.append('/');case 'u'->{
+                        if(i+4<json.length()){
+                            try{value.append((char)Integer.parseInt(json.substring(i+1,i+5),16));i+=4;}
+                            catch(NumberFormatException ex){value.append('u');}
+                        }else value.append('u');
+                    }default->value.append(c);}
+                    escaped=false;
+                }else if(c=='\\')escaped=true;
+                else if(c=='\"')return value.toString();
+                else value.append(c);
+            }
+            return "";
+        }
+        return "";
     }
     public static double extractDouble(String json,String key,double d){
         if(json==null)return d;
