@@ -1,4 +1,8 @@
+.env
+out/
+*.class
+
 node_modules/
 dist/
-out/
-.env
+build/
+.vite/

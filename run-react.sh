@@ -10,4 +10,4 @@ rm -rf out && mkdir out
 mapfile -t sources < <(find src -name '*.java' -print)
 javac --add-modules jdk.httpserver -d out "${sources[@]}"
 echo "Unified CareerBridge AI: http://localhost:8080"
-java --add-modules jdk.httpserver -cp out com.prj301.pgrkam.Main
+java --add-modules jdk.httpserver -cp out com.prj301.ncs.Main

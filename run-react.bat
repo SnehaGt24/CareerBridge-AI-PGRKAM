@@ -52,8 +52,8 @@ if errorlevel 1 (echo Java compilation failed. & pause & exit /b 1)
 echo.
 echo CareerBridge AI is now running as ONE website.
 echo Open: http://localhost:8080
-echo React interface + Java APIs + PGRKAM navigation
+echo React interface + Java APIs + NCS navigation
  echo Press Ctrl+C to stop the application.
 echo.
-java --add-modules jdk.httpserver -cp out com.prj301.pgrkam.Main
+java --add-modules jdk.httpserver -cp out com.prj301.ncs.Main
 pause
